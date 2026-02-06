@@ -6,51 +6,14 @@
 class TreeStrategy {
   getWeight(id) { return 0; }
   toString(id) { return id.toString(); }
-
-  compareNodes(curr, best, isWorstCase) {
-    let cID = this.predictNextID(curr);
-    let bID = this.predictNextID(best);
-    let cW = this.getWeight(cID);
-    let bW = this.getWeight(bID);
-    if (cW !== bW) return isWorstCase ? (cW > bW ? 1 : -1) : (cW < bW ? 1 : -1);
-    return 0;
-  }
-
-  comparePaths(curr, best) {
-    let cPath = [...curr.pathID, nodes.filter(n => n.parent === curr).length];
-    let bPath = [...best.pathID, nodes.filter(n => n.parent === best).length];
-    if (cPath.length !== bPath.length) return cPath.length < bPath.length ? 1 : -1;
-    for (let i = 0; i < cPath.length; i++) {
-      if (cPath[i] !== bPath[i]) return cPath[i] < bPath[i] ? 1 : -1;
-    }
-    return 0;
-  }
-
-  predictNextID(parentNode) {
+  
+  // Helper for Growth Models to "look ahead" at weights
+  predictWeight(parentNode) {
     let count = nodes.filter(n => n.parent === parentNode).length;
-    return this.generateID(parentNode, count);
+    let nextID = this.generateID(parentNode, count);
+    return this.getWeight(nextID);
   }
-
-  executeAddNode() {
-    let parentNode;
-    if (mode === 0) parentNode = nodes[0];
-    else if (mode === 1) parentNode = nodes[nodes.length - 1];
-    else {
-      let isWorst = (mode === 2);
-      parentNode = nodes.reduce((best, curr) => {
-        let result = this.compareNodes(curr, best, isWorst);
-        if (result === 0) result = this.comparePaths(curr, best);
-        return result > 0 ? curr : best;
-      });
-    }
-
-    let siblingCount = nodes.filter(n => n.parent === parentNode).length;
-    let id = this.generateID(parentNode, siblingCount);
-    let newNode = new Node(parentNode.x, id, parentNode, siblingCount);
-    nodes.push(newNode);
-    calculateIdealPositions();
-    newNode.x = newNode.targetX;
-  }
+  getName() { return this.constructor.name; }
 }
 
 class DeweyStrategy extends TreeStrategy {
@@ -64,6 +27,7 @@ class DeweyStrategy extends TreeStrategy {
       return id.reduce((acc, p) => acc + (p + 1).toString(2).length, 0);
     }
   }
+  getName() { return 'Dewey'; }
 }
 
 class BinaryExpStrategy extends TreeStrategy {
@@ -78,6 +42,7 @@ class BinaryExpStrategy extends TreeStrategy {
       return id.toString(2).length;
     }
   }
+  getName() { return 'BinaryExp'; }
 }
 
 class BitFlipStrategy extends TreeStrategy {
@@ -100,6 +65,7 @@ class BitFlipStrategy extends TreeStrategy {
     }
   }
   toString(id) { return id; }
+  getName() { return 'BitFlip'; }
 }
 
 class TokenStrategy extends TreeStrategy {
@@ -118,6 +84,7 @@ class TokenStrategy extends TreeStrategy {
       return id.reduce((acc, t) => acc + (t.t + 1).toString(2).length + (t.h + 1).toString(2).length, 0);
     }
   }
+  getName() { return 'Token'; }
 }
 
 // Utility for strategies
