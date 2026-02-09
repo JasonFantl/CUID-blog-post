@@ -24,7 +24,7 @@ class DeweyStrategy extends TreeStrategy {
       let partCountEncodingLength = eliasOmegaLength(id.length);
       return id.reduce((acc, p) => acc + eliasOmegaLength(p + 1), partCountEncodingLength);
     } else {
-      return id.reduce((acc, p) => acc + (p + 1).toString(2).length, 0);
+      return id.reduce((acc, p) => acc + (p).toString(2).length, 0);
     }
   }
   getName() { return 'Dewey'; }
@@ -81,7 +81,7 @@ class TokenStrategy extends TreeStrategy {
       let tokenCountEncodingLength = eliasOmegaLength(id.length);
       return id.reduce((acc, t) => acc + eliasOmegaLength(t.t + 1) + eliasOmegaLength(t.h + 1), tokenCountEncodingLength);
     } else {
-      return id.reduce((acc, t) => acc + (t.t + 1).toString(2).length + (t.h + 1).toString(2).length, 0);
+      return id.reduce((acc, t) => acc + (t.t).toString(2).length + (t.h).toString(2).length, 0);
     }
   }
   getName() { return 'Token'; }

@@ -57,7 +57,8 @@ function setup() {
     new OptimizationGrowth(true),  // Worst Case
     new OptimizationGrowth(false), // Best Case
     new RandomGrowth(),
-    new PreferentialGrowth()
+    new PreferentialGrowth(),
+    new FitnessGrowth()
   ];
   growthModeIndex = 0;
   growthModel = growthModes[growthModeIndex];
@@ -86,14 +87,15 @@ function addNewNode() {
   let siblingCount = nodes.filter(n => n.parent === parent).length;
   let id = strategy.generateID(parent, siblingCount);
   
-  let newNode = new Node(parent.x, id, parent, siblingCount);
+  // use tidy position of parent for initial placement
+  let newNode = new Node(id, parent, siblingCount);
   nodes.push(newNode);
   calculateIdealPositions();
-  newNode.x = newNode.targetX;
+  newNode.tidy.x = newNode.tidy.targetX;
 }
 
 function draw() {
-  background(253);
+  background(255);
 
     if (!isPaused) {
       if (frameCount % addPerFrame === 0) {

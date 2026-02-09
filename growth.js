@@ -62,3 +62,32 @@ class OptimizationGrowth extends GrowthModel {
   }
   getName() { return this.isWorst ? 'Optimization (Worst)' : 'Optimization (Best)'; }
 }
+
+// Fitness-based growth: each node has a fitness score (0..1) that determines
+// the probability it will be chosen as the parent for the next node.
+// If a node doesn't have a `fitness` property yet, we lazily assign one
+// uniformly in [0.1, 1.0]. You can override this elsewhere (for example in
+// the Node constructor) to set a different distribution.
+class FitnessGrowth extends GrowthModel {
+  getParent() {
+    if (nodes.length === 0) return null;
+    // Ensure every node has a fitness value
+    let fitnesses = nodes.map(n => {
+      if (n.fitness === undefined || n.fitness === null) {
+        // give a small floor so no node has zero probability
+        n.fitness = random(0.1, 1.0);
+      }
+      return n.fitness;
+    });
+
+    let total = fitnesses.reduce((s, v) => s + v, 0);
+    let r = random(total);
+    let acc = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      acc += fitnesses[i];
+      if (r <= acc) return nodes[i];
+    }
+    return nodes[0];
+  }
+  getName() { return 'FitnessGrowth'; }
+}
