@@ -70,6 +70,7 @@ class BitFlipStrategy extends TreeStrategy {
 
 class TokenStrategy extends TreeStrategy {
   generateID(parent, index) {
+    if (parent.id.length === 0) return [{ t: index, h: 0 }];
     let newId = parent.id.map(tuple => ({ ...tuple }));
     if (index === 0) newId[newId.length - 1].h++;
     else newId.push({ t: index, h: 0 });

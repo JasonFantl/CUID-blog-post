@@ -15,7 +15,7 @@ let growthSelect;
 let nodeRadiusBase = 12;
 let verticalSpacing = 75;
 let nodeGap = 35;
-let addPerFrame = 10;
+let addPerFrame = 20;
 let isPaused = false;
 let isLowRes = false;
 let isEncoded = false;
@@ -25,8 +25,9 @@ const damping = 2 * Math.sqrt(k);
 
 
 function setup() {
-  createCanvas(1200, 800);
-  
+  createCanvas(600, 400);
+    frameRate(30);
+
   // Initialize strategies as a list of constructors so we can iterate
   // and instantiate a fresh strategy when the user cycles.
   strategyConstructors = [DeweyStrategy, BinaryExpStrategy, BitFlipStrategy, TokenStrategy];
@@ -58,7 +59,8 @@ function setup() {
     new OptimizationGrowth(false), // Best Case
     new RandomGrowth(),
     new PreferentialGrowth(),
-    new FitnessGrowth()
+    new FitnessGrowth(),
+    new AlternatingRecentPairGrowth()
   ];
   growthModeIndex = 0;
   growthModel = growthModes[growthModeIndex];
@@ -104,7 +106,7 @@ function draw() {
   }
 
   renderTree();
-  displayUI();
+  // displayUI();
 }
 
 function keyPressed() {

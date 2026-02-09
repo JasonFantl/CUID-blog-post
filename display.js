@@ -1,6 +1,6 @@
 /**
  * --- DISPLAY CODE ---
- * Handles the visual rendering of nodes, connections, and UI.
+ * Tidy-tree rendering only (force-directed code removed).
  */
 
 class Node {
@@ -12,10 +12,7 @@ class Node {
     this.pathID = parent ? [...parent.pathID, indexInParent] : [0];
     this.weight = strategy.getWeight(this.id);
 
-    // Separate namespaces for layout/physics state
-    // tidy: used for high-res (tidy-tree) positions and horizontal springs
-    // positions are initialized externally (e.g. in addNewNode or resetTree)
-    // Initialize tidy positions based on parent (or center for root)
+    // ---- Tidy layout state only ----
     let initTidyX = 0;
     let initTidyY = 80 + this.depth * verticalSpacing;
     if (this.parent) {
@@ -31,84 +28,64 @@ class Node {
       relX: 0,
       vx: 0,
       y: initTidyY
-    };
-
-    // force: used for low-res force-directed layout
-    // Initialize force positions based on parent (or center for root)
-    let initForceX = 0;
-    let initForceY = 80 + this.depth * verticalSpacing;
-    if (this.parent) {
-      // Place new node at the desired distance from parent but in a random direction
-      const angle = random(0, TWO_PI);
-      initForceX = this.parent.force ? this.parent.force.x + cos(angle) * verticalSpacing : initTidyX;
-      initForceY = this.parent.force ? this.parent.force.y + sin(angle) * verticalSpacing : initTidyY;
-    } else {
-      initForceX = width / 2;
-      initForceY = height / 2;
-    }
-
-    this.force = {
-      x: initForceX,
-      y: initForceY,
-      vx: 0,
-      vy: 0
+      // vy removed (was unused except set to 0)
     };
   }
 
   display() {
-    if (isLowRes) this.displayLowRes();
-    else this.displayNode();
+    this.displayNode();
   }
 
   displayConnection() {
     if (!this.parent) return;
-    let px = isLowRes ? this.parent.force.x : this.parent.tidy.x;
-    let py = isLowRes ? this.parent.force.y : this.parent.tidy.y;
-    let cx = isLowRes ? this.force.x : this.tidy.x;
-    let cy = isLowRes ? this.force.y : this.tidy.y;
 
-    if (isLowRes) {
-      stroke(180);
-      strokeWeight(1.5);
-      line(px, py, cx, cy);
-    } else {
-      stroke(60, 75, 90, 200);
-      strokeWeight(1.2 + this.weight * 0.35);
-      noFill();
-      bezier(px, py, px, cy - verticalSpacing * 0.45, cx, cy - verticalSpacing * 0.55, cx, cy);
-    }
-  }
+    let px = this.parent.tidy.x;
+    let py = this.parent.tidy.y;
+    let cx = this.tidy.x;
+    let cy = this.tidy.y;
 
-  displayLowRes() {
-    noStroke();
-    fill(0);
-    ellipse(this.force.x, this.force.y, 10, 10);
+    stroke(60, 75, 90, 200);
+    strokeWeight(1.2 + this.weight * 0.35);
+    noFill();
+    bezier(px, py, px, cy - verticalSpacing * 0.45, cx, cy - verticalSpacing * 0.55, cx, cy);
   }
 
   displayNode() {
     let weightNorm = map(this.weight, 1, 15, 0, 1);
     let startColor = color(200, 220, 240),
-        midColor = color(255, 180, 50),
-        endColor = color(220, 50, 50);
-    let nodeColor = (weightNorm < 0.5) 
-      ? lerpColor(startColor, midColor, weightNorm * 2) 
-      : lerpColor(midColor, endColor, (weightNorm - 0.5) * 2);
-    
-    let dR = nodeRadiusBase + (this.weight * 2.5);
+      midColor = color(255, 180, 50),
+      endColor = color(220, 50, 50);
+    let nodeColor =
+      weightNorm < 0.5
+        ? lerpColor(startColor, midColor, weightNorm * 2)
+        : lerpColor(midColor, endColor, (weightNorm - 0.5) * 2);
+
+    let dR = nodeRadiusBase + this.weight * 2.5;
     let label = strategy.toString(this.id);
     let cx = this.tidy.x;
     let cy = this.tidy.y;
 
-    stroke(20); strokeWeight(1.8); fill(nodeColor);
+    stroke(20);
+    strokeWeight(1.8);
+    fill(nodeColor);
     ellipse(cx, cy, dR, dR);
 
     let labelY = cy - (dR / 2 + 5);
-    stroke(255); strokeWeight(4); textAlign(CENTER, BOTTOM); textSize(11); textStyle(BOLD);
+    stroke(255);
+    strokeWeight(4);
+    textAlign(CENTER, BOTTOM);
+    textSize(11);
+    textStyle(BOLD);
     text(label, cx, labelY);
-    noStroke(); fill(20); text(label, cx, labelY);
+    noStroke();
+    fill(20);
+    text(label, cx, labelY);
 
-    fill(0); textSize(9); textStyle(NORMAL); textAlign(CENTER, CENTER);
-    text(this.weight.toFixed(0), cx, cy);
+    fill(0);
+    textSize(12);
+    textStyle(BOLD);
+    textAlign(CENTER, CENTER);
+    text(this.weight.toFixed(0), cx, cy+1);
   }
 }
 
@@ -119,111 +96,154 @@ function displayUI() {
 
   let controls = [
     "['L'] Weight: " + (isEncoded ? "Elias Omega" : "Simplified"),
-    "['V'] Toggle Low-Res (Force-Directed): " + (isLowRes ? "ON" : "OFF"),
     "[Space] " + (isPaused ? "RESUME" : "PAUSE")
   ];
 
   fill(100);
   for (let i = 0; i < controls.length; i++) {
-    text(controls[i], 25, 50 + (i * 20));
+    text(controls[i], 25, 50 + i * 20);
   }
 }
 
-// Render and update the entire tree.
+
+// ---- Zoom-to-fit (tidy) ----
+const fitMargin = 60;          // px padding around tree
+const minZoom = 0.15;
+const maxZoom = 1.0;
+
+// Root stays fixed on screen here:
+const rootScreenAnchor = { x: () => width / 2, y: () => 80 };
+
+// Optional: include node radius so circles/labels don't clip.
+function computeMaxVisualRadiusPx() {
+  let maxR = 0;
+  for (const n of nodes) {
+    const r = nodeRadiusBase + n.weight * 2.5; // same as displayNode
+    if (r > maxR) maxR = r;
+  }
+  // extra room for label above the node
+  return maxR + 22;
+}
+
+// Bounds in coordinates relative to the root (so anchor math is correct).
+function computeRelativeBoundsToRoot(root) {
+  if (!root || nodes.length === 0) return null;
+
+  let minDx = Infinity, maxDx = -Infinity, minDy = Infinity, maxDy = -Infinity;
+  const rx = root.tidy.x;
+  const ry = root.tidy.y;
+
+  for (const n of nodes) {
+    const dx = n.tidy.x - rx;
+    const dy = n.tidy.y - ry;
+    if (dx < minDx) minDx = dx;
+    if (dx > maxDx) maxDx = dx;
+    if (dy < minDy) minDy = dy;
+    if (dy > maxDy) maxDy = dy;
+  }
+  return { minDx, maxDx, minDy, maxDy };
+}
+
+function updateZoomToFitAnchoredAtRoot(root) {
+  if (!root || nodes.length === 0) return;
+
+  const ax = rootScreenAnchor.x();
+  const ay = rootScreenAnchor.y();
+
+  const extra = fitMargin + computeMaxVisualRadiusPx();
+
+  // Asymmetric available space around the anchor.
+  const availLeft  = max(1e-6, ax - extra);
+  const availRight = max(1e-6, (width  - ax) - extra);
+  const availUp    = max(1e-6, ay - extra);
+  const availDown  = max(1e-6, (height - ay) - extra);
+
+  const b = computeRelativeBoundsToRoot(root);
+  if (!b) return;
+
+  // Required zoom so that:
+  // ax + zoom*dx stays within [extra, width-extra]
+  // ay + zoom*dy stays within [extra, height-extra]
+  let z = Infinity;
+
+  if (b.minDx < 0) z = min(z, availLeft  / (-b.minDx));
+  if (b.maxDx > 0) z = min(z, availRight / ( b.maxDx));
+  if (b.minDy < 0) z = min(z, availUp    / (-b.minDy));
+  if (b.maxDy > 0) z = min(z, availDown  / ( b.maxDy));
+
+  if (!isFinite(z)) z = maxZoom; // all bounds are 0 (single node)
+
+  z = constrain(z, minZoom, maxZoom);
+  zoom = lerp(zoom, z, 0.12);
+}
+
+
+// Compute bounds in tidy-world space.
+function computeTidyBounds() {
+  if (nodes.length === 0) return null;
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let n of nodes) {
+    const x = n.tidy.x;
+    const y = n.tidy.y;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+// Smooth zoom (optional but recommended).
+let zoom = 1.0;
+function updateZoomToFit() {
+  const b = computeTidyBounds();
+  if (!b) return;
+
+  const w = max(1e-6, b.maxX - b.minX);
+  const h = max(1e-6, b.maxY - b.minY);
+
+  const availW = max(1e-6, width - 2 * fitMargin);
+  const availH = max(1e-6, height - 2 * fitMargin);
+
+  let desired = min(availW / w, availH / h);
+  desired = constrain(desired, minZoom, maxZoom);
+
+  // smooth
+  zoom = lerp(zoom, desired, 0.12);
+}
+
+/**
+ * Render and update the entire tree (tidy only), with zoom-to-fit anchored at root.
+ */
 function renderTree() {
   push();
-  if (isLowRes) {
-    // Center view for Force-Directed Graph
-    translate(width / 2, height / 2);
-    scale(0.4);
-    translate(-width / 2, -height / 2);
-    
-    if (!isPaused) applyForceDirectedPhysics();
-  } else {
-    if (!isPaused) updateTidyTreePhysics();
+
+  const root = nodes[0];
+
+  if (!isPaused) {
+    updateTidyTreePhysics();
+    if (root) updateZoomToFitAnchoredAtRoot(root);
+  }
+
+  if (root) {
+    const ax = rootScreenAnchor.x();
+    const ay = rootScreenAnchor.y();
+
+    translate(ax, ay);
+    scale(zoom);
+    translate(-root.tidy.x, -root.tidy.y);
   }
 
   for (let n of nodes) n.displayConnection();
   for (let n of nodes) n.display();
+
   pop();
 }
 
-/**
- * Force-Directed Logic for Low-Res Mode
- */
-function applyForceDirectedPhysics() {
-  const repulsion = 1200;
-  const springK = 0.08;
-  const restLen = 70;
-  const friction = 0.8;
-
-  // 1. Repulsion between all nodes (use force-space)
-  // Safety limits to prevent exploding velocities when nodes coincide
-  const minSeparation = 8; // px
-  const maxRepulsion = 200; // cap repulsive force magnitude per pair
-  const maxVelocity = 80; // cap per-node velocity
-
-  for (let i = 0; i < nodes.length; i++) {
-    for (let j = i + 1; j < nodes.length; j++) {
-      let dx = nodes[i].force.x - nodes[j].force.x;
-      let dy = nodes[i].force.y - nodes[j].force.y;
-      let d2 = dx * dx + dy * dy;
-      // avoid division by very small numbers
-      let minD2 = minSeparation * minSeparation;
-      if (d2 < minD2) d2 = minD2;
-      let f = repulsion / d2;
-      // cap repulsive force to avoid extreme impulses
-      f = min(f, maxRepulsion);
-      let angle = atan2(dy, dx);
-      let fx = cos(angle) * f;
-      let fy = sin(angle) * f;
-
-      nodes[i].force.vx += fx; nodes[i].force.vy += fy;
-      nodes[j].force.vx -= fx; nodes[j].force.vy -= fy;
-
-      // clamp velocities to sane range to avoid 'flying' nodes
-      nodes[i].force.vx = constrain(nodes[i].force.vx, -maxVelocity, maxVelocity);
-      nodes[i].force.vy = constrain(nodes[i].force.vy, -maxVelocity, maxVelocity);
-      nodes[j].force.vx = constrain(nodes[j].force.vx, -maxVelocity, maxVelocity);
-      nodes[j].force.vy = constrain(nodes[j].force.vy, -maxVelocity, maxVelocity);
-    }
-  }
-
-  // 2. Attraction between parent and children
-  for (let n of nodes) {
-    if (!n.parent) {
-      // Anchor Root
-      n.force.x = width / 2;
-      n.force.y = height / 2;
-      n.force.vx = 0; n.force.vy = 0;
-      continue;
-    }
-    let dx = n.parent.force.x - n.force.x;
-    let dy = n.parent.force.y - n.force.y;
-    let dist = sqrt(dx * dx + dy * dy);
-    let f = (dist - restLen) * springK;
-    // cap spring force
-    const maxSpring = 150;
-    f = constrain(f, -maxSpring, maxSpring);
-    let angle = atan2(dy, dx);
-
-    n.force.vx += cos(angle) * f;
-    n.force.vy += sin(angle) * f;
-
-    // clamp velocities before applying movement
-    n.force.vx = constrain(n.force.vx, -maxVelocity, maxVelocity);
-    n.force.vy = constrain(n.force.vy, -maxVelocity, maxVelocity);
-
-    // Apply movement and friction
-    n.force.x += n.force.vx;
-    n.force.y += n.force.vy;
-    n.force.vx *= friction;
-    n.force.vy *= friction;
-  }
-}
 
 /**
- * Horizontal Spring Physics for High-Res Mode
+ * Horizontal Spring Physics for High-Res (Tidy) Mode
  */
 function updateTidyTreePhysics() {
   for (let n of nodes) {
@@ -238,7 +258,6 @@ function updateTidyTreePhysics() {
     // Snap Y to depth lanes
     let targetY = 80 + n.depth * verticalSpacing;
     n.tidy.y = lerp(n.tidy.y, targetY, 0.1);
-    n.tidy.vy = 0; 
   }
 }
 
@@ -278,7 +297,9 @@ function resolveTopologyOverlaps() {
 function positionSubtree(root) {
   let children = nodes.filter(n => n.parent === root);
   if (children.length === 0) return;
+
   for (let child of children) positionSubtree(child);
+
   if (children.length > 1) {
     for (let i = 1; i < children.length; i++) {
       let shift = calculateShift(children[i - 1], children[i]);
@@ -291,12 +312,13 @@ function positionSubtree(root) {
 
 function calculateShift(leftNode, rightNode) {
   let leftContour = {}, rightContour = {};
-  getContour(leftNode, 0, 0, leftContour, 'right');
-  getContour(rightNode, 0, 0, rightContour, 'left');
+  getContour(leftNode, 0, 0, leftContour, "right");
+  getContour(rightNode, 0, 0, rightContour, "left");
+
   let maxOverlap = 0;
   for (let d in leftContour) {
     if (rightContour[d] !== undefined) {
-      let overlap = (leftContour[d] - rightContour[d]) + nodeGap;
+      let overlap = leftContour[d] - rightContour[d] + nodeGap;
       if (overlap > maxOverlap) maxOverlap = overlap;
     }
   }
@@ -305,7 +327,13 @@ function calculateShift(leftNode, rightNode) {
 
 function getContour(node, currentX, depth, contour, side) {
   let x = currentX + node.tidy.relX;
-  contour[depth] = (contour[depth] === undefined) ? x : (side === 'left' ? min(contour[depth], x) : max(contour[depth], x));
+  contour[depth] =
+    contour[depth] === undefined
+      ? x
+      : side === "left"
+        ? min(contour[depth], x)
+        : max(contour[depth], x);
+
   let children = nodes.filter(n => n.parent === node);
   for (let child of children) getContour(child, x, depth + 1, contour, side);
 }
@@ -313,18 +341,22 @@ function getContour(node, currentX, depth, contour, side) {
 function setAbsoluteX(node, parentAbsX, currentRelX) {
   let myAbsX = parentAbsX + currentRelX + node.tidy.relX;
   node.tidy.targetX = myAbsX;
+
   let children = nodes.filter(n => n.parent === node);
   for (let child of children) setAbsoluteX(child, myAbsX, 0);
 }
 
 function resetTree() {
   let startID;
-  if (strategy instanceof TokenStrategy) startID = [{ t: 0, h: 0 }];
+  if (strategy instanceof TokenStrategy) startID = [];
   else if (strategy instanceof DeweyStrategy) startID = [0];
   else if (strategy instanceof BinaryExpStrategy) startID = 0n;
   else startID = "0";
-  
-  // Center start for both modes
+
   nodes = [new Node(startID, null, 0)];
-  // Node constructor initializes root positions based on parent === null
+  zoom = 1.0;
+  // Node constructor initializes root tidy positions based on parent === null
+
+    createLoop({ duration: 800.0 / 30.0, gif: true })
+
 }

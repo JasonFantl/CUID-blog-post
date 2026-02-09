@@ -91,3 +91,17 @@ class FitnessGrowth extends GrowthModel {
   }
   getName() { return 'FitnessGrowth'; }
 }
+
+class AlternatingRecentPairGrowth extends GrowthModel {
+  getParent() {
+    if (nodes.length === 0) return null;
+    if (nodes.length === 1) return nodes[0]; // first expansion from root
+
+    // Odd → most recent, Even → second most recent
+    return (nodes.length % 2 === 1)
+      ? nodes[nodes.length - 1]
+      : nodes[nodes.length - 2];
+  }
+
+  getName() { return 'AlternatingRecentPairGrowth'; }
+}
