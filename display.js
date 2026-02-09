@@ -5,9 +5,10 @@
  * Requested behavior:
  * - Global desiredDis.
  * - Each node gets a per-node random factor r in [0.8, 1].
- * - Rest length from parent:
- *     restLen = desiredDis * r + sqrt(parent.children.length)
+ * - Rest length from parent uses subtree sizes.
  * - Each child has an extra "push away from screen center" bias (constant).
+ * - center_display camera lerps toward center-of-mass (uniform weights).
+ * - NEW: auto-zoom to fit all nodes (plus margin), smoothly.
  */
 
 // ---- Global knobs ----
@@ -16,6 +17,17 @@ let centerPush = 0.6;         // outward bias strength (velocity units per frame
 let centerPushMax = 3.0;      // cap outward bias
 let centerPushDeadzone = 20;  // px; don't push if near exact center
 
+// Camera / display center
+let center_display = { x: 0, y: 0 };
+let center_display_lerp = 0.08; // 0..1, smaller = smoother / slower
+
+// Auto-zoom
+let zoom_display = 0.4;          // current zoom
+let zoom_display_lerp = 0.08;    // 0..1
+let zoom_margin_px = 120;        // extra screen margin (in pixels)
+let zoom_min = 0.05;
+let zoom_max = 2.5;
+
 class Node {
   constructor(id, parent, indexInParent = 0) {
     this.id = id;
@@ -23,19 +35,18 @@ class Node {
     this.depth = parent ? parent.depth + 1 : 0;
     this.pathID = parent ? [...parent.pathID, indexInParent] : [0];
     this.weight = strategy.getWeight(this.id);
-this.subtreeSize = 1; // counts self + all descendants
+
+    this.subtreeSize = 1; // counts self + all descendants
 
     // Per-node random factor in [0.8, 1.0]
     this.rand = random(0.8, 1.0);
 
-    // Children list for sqrt(parent.children.length)
     this.children = [];
 
-    // Attach to parent children list
-if (parent) {
-  parent.children.push(this);
-  for (let cur = parent; cur; cur = cur.parent) cur.subtreeSize += 1;
-}
+    if (parent) {
+      parent.children.push(this);
+      for (let cur = parent; cur; cur = cur.parent) cur.subtreeSize += 1;
+    }
 
     // force init
     let initX, initY;
@@ -52,21 +63,13 @@ if (parent) {
     this.force = { x: initX, y: initY, vx: 0, vy: 0 };
   }
 
-  display() {
-    this.displayNode();
-  }
+  display() { this.displayNode(); }
 
   displayConnection() {
     if (!this.parent) return;
-
-    stroke(40, 40, 40, 220); // darker connections
+    stroke(40, 40, 40, 220);
     strokeWeight(2.2);
-    line(
-      this.parent.force.x,
-      this.parent.force.y,
-      this.force.x,
-      this.force.y
-    );
+    line(this.parent.force.x, this.parent.force.y, this.force.x, this.force.y);
   }
 
   displayNode() {
@@ -97,7 +100,8 @@ function displayUI() {
     "['L'] Weight: " + (isEncoded ? "Elias Omega" : "Simplified"),
     "[Space] " + (isPaused ? "RESUME" : "PAUSE"),
     "desiredDis: " + desiredDis.toFixed(0),
-    "centerPush: " + centerPush.toFixed(2)
+    "centerPush: " + centerPush.toFixed(2),
+    "zoom: " + zoom_display.toFixed(2)
   ];
 
   fill(100);
@@ -106,16 +110,85 @@ function displayUI() {
   }
 }
 
+// Update camera center_display to track center-of-mass (uniform weights).
+function updateCenterDisplay() {
+  if (!nodes || nodes.length === 0) {
+    center_display.x = width / 2;
+    center_display.y = height / 2;
+    return;
+  }
+
+  let sx = 0, sy = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    sx += nodes[i].force.x;
+    sy += nodes[i].force.y;
+  }
+  const comX = sx / nodes.length;
+  const comY = sy / nodes.length;
+
+  if (!isFinite(center_display.x) || !isFinite(center_display.y) || (center_display.x === 0 && center_display.y === 0)) {
+    center_display.x = comX;
+    center_display.y = comY;
+    return;
+  }
+
+  center_display.x = lerp(center_display.x, comX, center_display_lerp);
+  center_display.y = lerp(center_display.y, comY, center_display_lerp);
+}
+
+// Compute bounding box of all nodes in world coords, including node radius padding.
+function computeWorldBounds() {
+  if (!nodes || nodes.length === 0) {
+    return { minX: width / 2, maxX: width / 2, minY: height / 2, maxY: height / 2 };
+  }
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const x = n.force.x;
+    const y = n.force.y;
+
+    // approximate drawn radius padding
+    const r = (nodeRadiusBase + n.weight * 2.5) * 0.5 + 4;
+
+    if (x - r < minX) minX = x - r;
+    if (y - r < minY) minY = y - r;
+    if (x + r > maxX) maxX = x + r;
+    if (y + r > maxY) maxY = y + r;
+  }
+
+  return { minX, maxX, minY, maxY };
+}
+
+// Update zoom_display so the full bounds fit on screen (plus margin), smoothly.
+function updateZoomDisplay() {
+  const b = computeWorldBounds();
+  const w = Math.max(1e-6, b.maxX - b.minX);
+  const h = Math.max(1e-6, b.maxY - b.minY);
+
+  const availW = Math.max(1, width - 2 * zoom_margin_px);
+  const availH = Math.max(1, height - 2 * zoom_margin_px);
+
+  const targetZoom = constrain(Math.min(availW / w, availH / h), zoom_min, zoom_max);
+
+  zoom_display = lerp(zoom_display, targetZoom, zoom_display_lerp);
+}
+
 // Render and update the entire tree (force-directed only).
 function renderTree() {
   push();
 
-  // Optional: keep your zoomed-out view for big trees
-  translate(width / 2, height / 2);
-  scale(0.4);
-  translate(-width / 2, -height / 2);
-
+  // Physics in world coordinates; camera affects drawing only.
   if (!isPaused) applyForceDirectedPhysics();
+
+  updateCenterDisplay();
+  updateZoomDisplay();
+
+  // Camera transform: draw so that center_display appears at screen center.
+  translate(width / 2, height / 2);
+  scale(zoom_display);
+  translate(-center_display.x, -center_display.y);
 
   for (let n of nodes) n.displayConnection();
   for (let n of nodes) n.display();
@@ -131,19 +204,17 @@ function _hashCell(cx, cy) {
   return ((cx * 73856093) ^ (cy * 19349663)) | 0;
 }
 
-let velDamp = 0.92;          // 0.85–0.98; smaller = more damping
-let orbitDamp = 0.55;        // 0–1; removes tangential (orbit) velocity about center
-let orbitDampRadius = 40;    // px; only apply orbit damping outside this radius
+let velDamp = 0.92;
+let orbitDamp = 0.55;
+let orbitDampRadius = 40;
 
 function applyForceDirectedPhysics() {
   const n = nodes.length;
   if (n === 0) return;
 
-  // --- Tree-friendly tuning (stable as it grows) ---
   const springK = 0.09;
   const friction = 0.66;
 
-  // Repulsion is local only (key to scaling)
   const repelRadius = 220;
   const repelRadius2 = repelRadius * repelRadius;
   const cellSize = repelRadius;
@@ -153,14 +224,11 @@ function applyForceDirectedPhysics() {
   const minSeparation = 6;
   const minD2 = minSeparation * minSeparation;
 
-  // Safety
   const maxVelocity = 10;
   const maxSpring = 120;
 
-  // Ensure linked-list array exists
   if (!_next || _next.length < n) _next = new Int32Array(n);
 
-  // --- build grid (no bucket arrays) ---
   _grid.clear();
   for (let i = 0; i < n; i++) {
     const a = nodes[i].force;
@@ -173,10 +241,8 @@ function applyForceDirectedPhysics() {
     _grid.set(key, i);
   }
 
-  // --- 1) local repulsion ---
   for (let i = 0; i < n; i++) {
     const ai = nodes[i].force;
-
     const acx = Math.floor(ai.x * invCell);
     const acy = Math.floor(ai.y * invCell);
 
@@ -211,14 +277,12 @@ function applyForceDirectedPhysics() {
     }
   }
 
-  // clamp velocities once after repulsion
   for (let i = 0; i < n; i++) {
     const a = nodes[i].force;
     a.vx = constrain(a.vx, -maxVelocity, maxVelocity);
     a.vy = constrain(a.vy, -maxVelocity, maxVelocity);
   }
 
-  // --- 2) outward "push from center" bias (requested) ---
   const cx0 = width / 2;
   const cy0 = height / 2;
   for (let i = 0; i < n; i++) {
@@ -241,15 +305,12 @@ function applyForceDirectedPhysics() {
     }
   }
 
-    // --- 2.5) damp velocities to prevent orbiting ---
-  // (A) global velocity damping
   for (let i = 0; i < n; i++) {
     const a = nodes[i].force;
     a.vx *= velDamp;
     a.vy *= velDamp;
   }
 
-  // (B) tangential damping about the center (kills "orbit" component)
   for (let i = 0; i < n; i++) {
     const a = nodes[i].force;
 
@@ -261,23 +322,18 @@ function applyForceDirectedPhysics() {
     const r = Math.sqrt(r2);
     const invR = 1 / r;
 
-    // unit radial vector
     const ux = rx * invR;
     const uy = ry * invR;
 
-    // tangential unit vector (rotate radial by 90°)
     const tx = -uy;
     const ty = ux;
 
-    // tangential velocity component
     const vt = a.vx * tx + a.vy * ty;
 
-    // remove some tangential component
     a.vx -= tx * vt * orbitDamp;
     a.vy -= ty * vt * orbitDamp;
   }
 
-  // --- 3) springs + integrate ---
   for (let i = 0; i < n; i++) {
     const node = nodes[i];
     const a = node.force;
@@ -295,9 +351,8 @@ function applyForceDirectedPhysics() {
     const dist2 = dx * dx + dy * dy;
     const dist = Math.sqrt(dist2);
 
-    // Recompute in case parent's children count increased after node creation
-    const parentSub = node.parent.subtreeSize; // includes parent
-    const mySub = node.subtreeSize;            // includes node
+    const parentSub = node.parent.subtreeSize;
+    const mySub = node.subtreeSize;
 
     const restLen = (desiredDis + 10 * Math.sqrt(parentSub) + 20 * Math.sqrt(mySub)) * node.rand;
 
@@ -327,4 +382,8 @@ function resetTree() {
   else startID = "0";
 
   nodes = [new Node(startID, null, 0)];
+
+  center_display.x = width / 2;
+  center_display.y = height / 2;
+  zoom_display = 0.4;
 }

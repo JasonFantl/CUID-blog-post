@@ -15,7 +15,7 @@ let growthSelect;
 let nodeRadiusBase = 12;
 let verticalSpacing = 75;
 let nodeGap = 35;
-let addPerFrame = 10;
+let addPerFrame = 5;
 let isPaused = false;
 let isLowRes = false;
 let isEncoded = false;
