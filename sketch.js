@@ -12,9 +12,11 @@ let growthModel;
 let growthModes = [];
 let growthModeIndex = 0;
 let growthSelect;
+let pathTimer = null;
+let lastPaths = [];
 let nodeRadiusBase = 12;
 let verticalSpacing = 75;
-let nodeGap = 35;
+let nodeGap = 55;
 let addPerFrame = 20;
 let isPaused = false;
 let isLowRes = false;
@@ -31,7 +33,7 @@ function setup() {
   // Initialize strategies as a list of constructors so we can iterate
   // and instantiate a fresh strategy when the user cycles.
   strategyConstructors = [DeweyStrategy, BinaryExpStrategy, BitFlipStrategy, TokenStrategy];
-  strategyIndex = 0;
+  strategyIndex = 1;
   strategy = new strategyConstructors[strategyIndex]();
   // Create a dropdown to select strategy (instantiates a fresh strategy)
   if (typeof createSelect === 'function') {
@@ -62,7 +64,8 @@ function setup() {
     new FitnessGrowth(),
     new AlternatingRecentPairGrowth()
   ];
-  growthModeIndex = 0;
+  // Start with the Optimization (Best) growth model by default
+  growthModeIndex = 3;
   growthModel = growthModes[growthModeIndex];
   // Create a dropdown to select growth model (uses existing instances)
   if (typeof createSelect === 'function') {
@@ -99,11 +102,11 @@ function addNewNode() {
 function draw() {
   background(255);
 
-    if (!isPaused) {
-      if (frameCount % addPerFrame === 0) {
-      addNewNode();
-    }
-  }
+  //   if (!isPaused) {
+  //     if (frameCount % addPerFrame === 0) {
+  //     addNewNode();
+  //   }
+  // }
 
   renderTree();
   // displayUI();

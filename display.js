@@ -9,7 +9,7 @@ class Node {
     this.id = id;
     this.parent = parent;
     this.depth = parent ? parent.depth + 1 : 0;
-    this.pathID = parent ? [...parent.pathID, indexInParent] : [0];
+    this.pathID = parent ? [...parent.pathID, indexInParent+1] : [1];
     this.weight = strategy.getWeight(this.id);
 
     // ---- Tidy layout state only ----
@@ -45,23 +45,17 @@ class Node {
     let cy = this.tidy.y;
 
     stroke(60, 75, 90, 200);
-    strokeWeight(1.2 + this.weight * 0.35);
+    // strokeWeight(1.2 + this.weight * 0.35);
+    strokeWeight(2);
     noFill();
     bezier(px, py, px, cy - verticalSpacing * 0.45, cx, cy - verticalSpacing * 0.55, cx, cy);
   }
 
   displayNode() {
-    let weightNorm = map(this.weight, 1, 15, 0, 1);
-    let startColor = color(200, 220, 240),
-      midColor = color(255, 180, 50),
-      endColor = color(220, 50, 50);
-    let nodeColor =
-      weightNorm < 0.5
-        ? lerpColor(startColor, midColor, weightNorm * 2)
-        : lerpColor(midColor, endColor, (weightNorm - 0.5) * 2);
-
-    let dR = nodeRadiusBase + this.weight * 2.5;
-    let label = strategy.toString(this.id);
+    // Use a neutral (non-weighted) color for nodes: no per-node coloring
+    let dR = nodeRadiusBase + this.pathID.length * 7.5;
+    let nodeColor = color(255);
+    let label = this.pathID.join(".");
     let cx = this.tidy.x;
     let cy = this.tidy.y;
 
@@ -70,22 +64,16 @@ class Node {
     fill(nodeColor);
     ellipse(cx, cy, dR, dR);
 
-    let labelY = cy - (dR / 2 + 5);
+    let labelY = cy;
     stroke(255);
     strokeWeight(4);
-    textAlign(CENTER, BOTTOM);
+    textAlign(CENTER, CENTER);
     textSize(11);
     textStyle(BOLD);
-    text(label, cx, labelY);
+    // text(label, cx, labelY);
     noStroke();
     fill(20);
     text(label, cx, labelY);
-
-    fill(0);
-    textSize(12);
-    textStyle(BOLD);
-    textAlign(CENTER, CENTER);
-    text(this.weight.toFixed(0), cx, cy+1);
   }
 }
 
@@ -226,14 +214,14 @@ function renderTree() {
     if (root) updateZoomToFitAnchoredAtRoot(root);
   }
 
-  if (root) {
-    const ax = rootScreenAnchor.x();
-    const ay = rootScreenAnchor.y();
+  // if (root) {
+  //   const ax = rootScreenAnchor.x();
+  //   const ay = rootScreenAnchor.y();
 
-    translate(ax, ay);
-    scale(zoom);
-    translate(-root.tidy.x, -root.tidy.y);
-  }
+    translate(0, -20);
+  //   scale(zoom);
+  //   translate(-root.tidy.x, -root.tidy.y);
+  // }
 
   for (let n of nodes) n.displayConnection();
   for (let n of nodes) n.display();
@@ -352,11 +340,41 @@ function resetTree() {
   else if (strategy instanceof DeweyStrategy) startID = [0];
   else if (strategy instanceof BinaryExpStrategy) startID = 0n;
   else startID = "0";
-
   nodes = [new Node(startID, null, 0)];
   zoom = 1.0;
   // Node constructor initializes root tidy positions based on parent === null
 
-    createLoop({ duration: 800.0 / 30.0, gif: true })
+  // Build the first 16 nodes using the current growthModel
+  while (nodes.length < 16) {
+    // addNewNode is defined in sketch.js and will use growthModel
+    addNewNode();
+  }
 
+  // Ensure layout is computed for the initial set
+  calculateIdealPositions();
+
+  // (Re)start the per-second path traversal timer. `pathTimer` and
+  // `lastPaths` are globals declared in sketch.js.
+
+  createLoop({ duration: 800.0 / 30.0, gif: true })
+
+}
+
+// Compute all root-to-leaf paths as arrays of Node objects.
+function computeRootToLeafPaths() {
+  if (!nodes || nodes.length === 0) return [];
+  // Find leaves (nodes with no children)
+  const leaves = nodes.filter(n => nodes.filter(c => c.parent === n).length === 0);
+  const paths = [];
+  for (const leaf of leaves) {
+    const path = [];
+    let cur = leaf;
+    while (cur) {
+      path.push(cur);
+      cur = cur.parent;
+    }
+    path.reverse();
+    paths.push(path);
+  }
+  return paths;
 }
