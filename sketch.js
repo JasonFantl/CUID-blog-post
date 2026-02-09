@@ -25,7 +25,7 @@ const damping = 2 * Math.sqrt(k);
 
 
 function setup() {
-  createCanvas(1200, 800);
+  createCanvas(600, 400);
   
   // Initialize strategies as a list of constructors so we can iterate
   // and instantiate a fresh strategy when the user cycles.

@@ -24,7 +24,7 @@ let center_display_lerp = 0.08; // 0..1, smaller = smoother / slower
 // Auto-zoom
 let zoom_display = 0.4;          // current zoom
 let zoom_display_lerp = 0.08;    // 0..1
-let zoom_margin_px = 120;        // extra screen margin (in pixels)
+let zoom_margin_px = 40;        // extra screen margin (in pixels)
 let zoom_min = 0.05;
 let zoom_max = 2.5;
 
@@ -68,7 +68,7 @@ class Node {
   displayConnection() {
     if (!this.parent) return;
     stroke(40, 40, 40, 220);
-    strokeWeight(2.2);
+    strokeWeight(sqrt(this.subtreeSize) + 1);
     line(this.parent.force.x, this.parent.force.y, this.force.x, this.force.y);
   }
 
@@ -84,6 +84,13 @@ class Node {
         : lerpColor(midColor, endColor, (weightNorm - 0.5) * 2);
 
     let dR = nodeRadiusBase + this.weight * 2.5;
+
+    if (this.parent == null) {
+      stroke(20);
+      strokeWeight(1.5);
+      fill(0,0,0,0);
+      ellipse(this.force.x, this.force.y, dR*2, dR*2);
+    }
 
     stroke(20);
     strokeWeight(1.5);
@@ -163,17 +170,37 @@ function computeWorldBounds() {
 
 // Update zoom_display so the full bounds fit on screen (plus margin), smoothly.
 function updateZoomDisplay() {
-  const b = computeWorldBounds();
-  const w = Math.max(1e-6, b.maxX - b.minX);
-  const h = Math.max(1e-6, b.maxY - b.minY);
+  if (!nodes || nodes.length === 0) return;
 
-  const availW = Math.max(1, width - 2 * zoom_margin_px);
+  let minX = Infinity, minY = Infinity;
+  let maxX = -Infinity, maxY = -Infinity;
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const x = n.force.x;
+    const y = n.force.y;
+
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+
+  const worldW = Math.max(1e-6, maxX - minX);
+  const worldH = Math.max(1e-6, maxY - minY);
+
+  const availW = Math.max(1, width  - 2 * zoom_margin_px);
   const availH = Math.max(1, height - 2 * zoom_margin_px);
 
-  const targetZoom = constrain(Math.min(availW / w, availH / h), zoom_min, zoom_max);
+  const targetZoom = constrain(
+    Math.min(availW / worldW, availH / worldH),
+    zoom_min,
+    zoom_max
+  );
 
   zoom_display = lerp(zoom_display, targetZoom, zoom_display_lerp);
 }
+
 
 // Render and update the entire tree (force-directed only).
 function renderTree() {
@@ -220,7 +247,7 @@ function applyForceDirectedPhysics() {
   const cellSize = repelRadius;
   const invCell = 1 / cellSize;
 
-  const repulsion = 1200;
+  const repulsion = 2200;
   const minSeparation = 6;
   const minD2 = minSeparation * minSeparation;
 
