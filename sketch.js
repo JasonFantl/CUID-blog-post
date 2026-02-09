@@ -26,8 +26,9 @@ const damping = 2 * Math.sqrt(k);
 
 function setup() {
   createCanvas(600, 400);
-  
-  // Initialize strategies as a list of constructors so we can iterate
+            frameRate(30);
+
+            // Initialize strategies as a list of constructors so we can iterate
   // and instantiate a fresh strategy when the user cycles.
   strategyConstructors = [DeweyStrategy, BinaryExpStrategy, BitFlipStrategy, TokenStrategy];
   strategyIndex = 0;
@@ -102,11 +103,15 @@ function draw() {
   }
 
   renderTree();
-  displayUI();
+  // displayUI();
 }
 
 function keyPressed() {
   if (key === ' ') isPaused = !isPaused;
-  if (key.toLowerCase() === 'v') isLowRes = !isLowRes;
+  if (key.toLowerCase() === 'v') {
+    isLowRes = !isLowRes;
+    console.log(`Low-res mode: ${isLowRes}`);
+  }
   if (key.toLowerCase() === 'l') { isEncoded = !isEncoded; resetTree(); }
+  if (key.toLowerCase() === 'm') addPerFrame--;
 }

@@ -413,4 +413,8 @@ function resetTree() {
   center_display.x = width / 2;
   center_display.y = height / 2;
   zoom_display = 0.4;
+
+  if (isLowRes) {
+    createLoop({ duration: 1200.0 / 30.0, gif: true })
+  }
 }
