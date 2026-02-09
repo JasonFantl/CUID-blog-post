@@ -44,25 +44,33 @@ class Node {
     let cx = this.tidy.x;
     let cy = this.tidy.y;
 
-    stroke(60, 75, 90, 200);
-    // strokeWeight(1.2 + this.weight * 0.35);
-    strokeWeight(2);
+  // Highlight the edge only when BOTH endpoints are currently highlighted
+  const now = Date.now();
+  const selfHighlighted = this._highlightUntil && now < this._highlightUntil;
+  const parentHighlighted = this.parent && this.parent._highlightUntil && now < this.parent._highlightUntil;
+  const highlightEdge = selfHighlighted && parentHighlighted;
+  if (highlightEdge) stroke(255, 140, 30, 220);
+  else stroke(60, 75, 90, 200);
+  strokeWeight(highlightEdge ? 3.0 : 2.0);
     noFill();
     bezier(px, py, px, cy - verticalSpacing * 0.45, cx, cy - verticalSpacing * 0.55, cx, cy);
   }
 
   displayNode() {
-    // Use a neutral (non-weighted) color for nodes: no per-node coloring
-    let dR = nodeRadiusBase + this.pathID.length * 7.5;
-    let nodeColor = color(255);
+  // Use a neutral (non-weighted) color for nodes by default. If the node
+  // is currently highlighted (set by the path-highlighting timer), use an
+  // accent fill and a heavier stroke.
+  const isHighlighted = this._highlightUntil && Date.now() < this._highlightUntil;
+  let dR = 10 + this.pathID.reduce((acc, val) => acc + Number(val), 0) * 7.5;
+  let nodeColor = isHighlighted ? color(255, 220, 120) : color(255);
     let label = this.pathID.join(".");
     let cx = this.tidy.x;
     let cy = this.tidy.y;
 
-    stroke(20);
-    strokeWeight(1.8);
-    fill(nodeColor);
-    ellipse(cx, cy, dR, dR);
+  stroke(20);
+  strokeWeight(isHighlighted ? 3.0 : 1.8);
+  fill(nodeColor);
+  ellipse(cx, cy, dR, dR);
 
     let labelY = cy;
     stroke(255);
@@ -184,6 +192,11 @@ function computeTidyBounds() {
 
 // Smooth zoom (optional but recommended).
 let zoom = 1.0;
+// Path highlight globals
+let pathHighlightTimer = null;
+let pathHighlightIndex = 0;
+let pathAnimation = null; // { path, startFrame, startTime, until, totalFrames }
+const PATH_ANIMATION_FRAMES = 20;
 function updateZoomToFit() {
   const b = computeTidyBounds();
   if (!b) return;
@@ -212,6 +225,39 @@ function renderTree() {
   if (!isPaused) {
     updateTidyTreePhysics();
     if (root) updateZoomToFitAnchoredAtRoot(root);
+  }
+
+  // Update path animation: progressively reveal nodes in the active path
+  if (pathAnimation) {
+    const framesElapsed = frameCount - pathAnimation.startFrame;
+    const total = pathAnimation.totalFrames || PATH_ANIMATION_FRAMES;
+    const frac = constrain(framesElapsed / total, 0, 1);
+    const L = pathAnimation.path.length;
+    // number of nodes to highlight so far (at least 1 -> show root immediately)
+    const k = Math.max(1, Math.round(frac * L));
+    const until = pathAnimation.until;
+
+    // Clear highlight for nodes not in the path so only path nodes are highlighted
+    for (const n of nodes) {
+      if (pathAnimation.path.indexOf(n) === -1) {
+        // only clear if existing highlight has expired or is not part of this path
+        if (!n._highlightUntil || Date.now() >= n._highlightUntil) n._highlightUntil = 0;
+      }
+    }
+
+    // Set highlight for first k nodes of the path (root-first)
+    for (let i = 0; i < k; i++) {
+      const n = pathAnimation.path[i];
+      if (n) n._highlightUntil = until;
+    }
+
+    // If animation finished, leave pathAnimation until 'until' passes; then clear
+    if (framesElapsed >= total) {
+      // mark completed; we keep pathAnimation object so highlights remain until `until`
+      pathAnimation.completed = true;
+      // If the until time has passed, clear animation
+      if (Date.now() >= pathAnimation.until) pathAnimation = null;
+    }
   }
 
   // if (root) {
@@ -356,6 +402,47 @@ function resetTree() {
   // (Re)start the per-second path traversal timer. `pathTimer` and
   // `lastPaths` are globals declared in sketch.js.
 
+  // Start or restart the path-highlighting timer which cycles through the
+  // ancestor paths for each of the last 8 nodes and highlights them once
+  // per second. Use a separate timer so the logging timer (if any) is
+  // unaffected.
+  try {
+    if (typeof pathHighlightTimer !== 'undefined' && pathHighlightTimer) clearInterval(pathHighlightTimer);
+  } catch (e) {
+    // ignore if undefined
+  }
+
+  // Compute paths fresh and start the interval to animate them.
+  pathHighlightIndex = 0;
+  let highlightPaths = computePathsForLastN(8);
+  if (pathHighlightTimer) clearInterval(pathHighlightTimer);
+  pathHighlightTimer = setInterval(() => {
+    // Recompute each tick in case the tree changed
+    highlightPaths = computePathsForLastN(8);
+    if (!highlightPaths || highlightPaths.length === 0) return;
+    const path = highlightPaths[pathHighlightIndex % highlightPaths.length];
+    pathHighlightIndex = (pathHighlightIndex + 1) % Math.max(1, highlightPaths.length);
+    const startFrame = frameCount;
+    const startTime = Date.now();
+    const until = startTime + 1000; // keep highlights for the remainder of the second
+
+    // Start a frame-based animation that will progressively reveal nodes
+    pathAnimation = {
+      path: path.slice(),
+      startFrame: startFrame,
+      startTime: startTime,
+      until: until,
+      totalFrames: PATH_ANIMATION_FRAMES,
+      completed: false
+    };
+
+    // Immediately clear highlights for nodes not in the upcoming path so only
+    // path nodes will appear during the animation.
+    for (const n of nodes) {
+      if (path.indexOf(n) === -1) n._highlightUntil = 0;
+    }
+  }, 1000);
+
   createLoop({ duration: 800.0 / 30.0, gif: true })
 
 }
@@ -377,4 +464,52 @@ function computeRootToLeafPaths() {
     paths.push(path);
   }
   return paths;
+}
+
+// Compute ancestor paths (root->node arrays) for the last `n` nodes in the
+// `nodes` array. Each path is the sequence of Node objects from root to the
+// selected node.
+function computePathsForLastN(n) {
+  if (!nodes || nodes.length === 0) return [];
+  const start = Math.max(0, nodes.length - n);
+  const out = [];
+  for (let i = start; i < nodes.length; i++) {
+    const node = nodes[i];
+    // Build a reverse-ordered path (leaf -> ... -> root) but interleave
+    // earlier siblings: for each parent, before adding the parent, add the
+    // parent's children that come before the child on the path.
+    const rev = [];
+    let cur = node;
+    rev.push(cur);
+    while (cur && cur.parent) {
+      const p = cur.parent;
+      // children in creation/insertion order
+      const children = nodes.filter(n => n.parent === p);
+      const idx = children.indexOf(cur);
+      // add earlier siblings (0..idx-1) in order
+      for (let j = 0; j < idx; j++) {
+        const sibling = children[j];
+        if (rev.indexOf(sibling) === -1) rev.push(sibling);
+      }
+      // add the parent (once)
+      if (rev.indexOf(p) === -1) rev.push(p);
+      cur = p;
+    }
+    // reverse to root-first order
+    rev.reverse();
+
+    // Sort this path's nodes by the length of their `pathID` (ascending).
+    // Tie-break by the last value in the `pathID` array.
+    rev.sort((A, B) => {
+      const la = (A.pathID && A.pathID.length) || 0;
+      const lb = (B.pathID && B.pathID.length) || 0;
+      if (la !== lb) return la - lb;
+      const aLast = la > 0 ? Number(A.pathID[la - 1]) : 0;
+      const bLast = lb > 0 ? Number(B.pathID[lb - 1]) : 0;
+      return aLast - bLast;
+    });
+
+    out.push(rev);
+  }
+  return out;
 }
