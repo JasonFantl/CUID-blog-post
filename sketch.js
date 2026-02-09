@@ -90,8 +90,6 @@ function addNewNode() {
   // use tidy position of parent for initial placement
   let newNode = new Node(id, parent, siblingCount);
   nodes.push(newNode);
-  calculateIdealPositions();
-  newNode.tidy.x = newNode.tidy.targetX;
 }
 
 function draw() {
