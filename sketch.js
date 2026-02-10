@@ -15,7 +15,7 @@ let growthSelect;
 let nodeRadiusBase = 12;
 let verticalSpacing = 75;
 let nodeGap = 35;
-let addPerFrame = 5;
+let addPerFrame = 1;
 let isPaused = false;
 let isLowRes = false;
 let isEncoded = false;
@@ -59,7 +59,8 @@ function setup() {
     new OptimizationGrowth(false), // Best Case
     new RandomGrowth(),
     new PreferentialGrowth(),
-    new FitnessGrowth()
+    new FitnessGrowth(),
+    new ExponentialFitnessGrowth()
   ];
   growthModeIndex = 0;
   growthModel = growthModes[growthModeIndex];

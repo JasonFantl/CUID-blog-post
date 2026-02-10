@@ -91,3 +91,41 @@ class FitnessGrowth extends GrowthModel {
   }
   getName() { return 'FitnessGrowth'; }
 }
+
+// Exponential-fitness growth: fitnesses are sampled from an exponential
+// distribution with rate parameter `lambda` (default 1.0). Fitness values
+// are positive reals and used as selection weights just like in
+// `FitnessGrowth`.
+class ExponentialFitnessGrowth extends GrowthModel {
+  constructor(lambda = 1.0) {
+    super();
+    this.lambda = lambda;
+  }
+
+  getParent() {
+    if (nodes.length === 0) return null;
+
+    // Ensure every node has a fitness value sampled from Exponential(lambda)
+    let fitnesses = nodes.map(n => {
+      if (n.fitness === undefined || n.fitness === null) {
+        // sample U ~ Uniform(0,1), then Exp = -ln(U)/lambda
+        let u = random();
+        // guard against u==0
+        u = Math.max(u, 1e-12);
+        n.fitness = Math.max(1e-12, -Math.log(u) / this.lambda);
+      }
+      return n.fitness;
+    });
+
+    let total = fitnesses.reduce((s, v) => s + v, 0);
+    let r = random(total);
+    let acc = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      acc += fitnesses[i];
+      if (r <= acc) return nodes[i];
+    }
+    return nodes[0];
+  }
+
+  getName() { return `ExponentialFitness(λ=${this.lambda})`; }
+}
