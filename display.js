@@ -28,6 +28,21 @@ let zoom_margin_px = 40;        // extra screen margin (in pixels)
 let zoom_min = 0.05;
 let zoom_max = 2.5;
 
+// Accumulated cumulative ID-length (or weight) per strategy. We store a single
+// running total for each strategy (user requested no rolling history).
+let maxHistory = {
+  Dewey: 0,
+  BinaryExp: 0,
+  Token: 0
+};
+// Short history of sampled cumulative totals so we can draw a time-series line.
+const HISTORY_MAX = 500;
+let weightHistory = {
+  Dewey: [],
+  BinaryExp: [],
+  Token: []
+};
+
 class Node {
   constructor(id, parent, indexInParent = 0) {
     this.id = id;
@@ -35,6 +50,38 @@ class Node {
     this.depth = parent ? parent.depth + 1 : 0;
     this.pathID = parent ? [...parent.pathID, indexInParent] : [0];
     this.weight = strategy.getWeight(this.id);
+
+    // Track IDs for multiple strategies simultaneously so we can compare
+    // distributions regardless of the active `strategy` used to grow the
+    // tree. We generate IDs for Dewey, BinaryExp, and Token strategies.
+    this.ids = {};
+    if (!parent) {
+      // root IDs for each strategy (match resetTree choices)
+      this.ids.Dewey = [0];
+      this.ids.BinaryExp = 0n;
+      this.ids.Token = [{ t: 0, h: 0 }];
+    } else {
+      // Use the same insertion index (indexInParent) for all strategies.
+      // Pass the parent Node object to the strategy.generateID calls so the
+      // strategy implementations can access `parent.id` as they expect.
+      this.ids.Dewey = new DeweyStrategy().generateID(parent, indexInParent);
+      this.ids.BinaryExp = new BinaryExpStrategy().generateID(parent, indexInParent);
+      this.ids.Token = new TokenStrategy().generateID(parent, indexInParent);
+    }
+
+      // Record per-strategy weight into rolling series for time-series plots.
+      try {
+        const wd = new DeweyStrategy().getWeight(this.ids.Dewey);
+        const wb = new BinaryExpStrategy().getWeight(this.ids.BinaryExp);
+        const wt = new TokenStrategy().getWeight(this.ids.Token);
+
+        // Accumulate into the running totals (single number per strategy).
+        weightSeries.Dewey += Number(wd) || 0;
+        weightSeries.BinaryExp += Number(wb) || 0;
+        weightSeries.Token += Number(wt) || 0;
+      } catch (e) {
+        // ignore if strategies fail
+      }
 
     this.subtreeSize = 1; // counts self + all descendants
 
@@ -73,7 +120,11 @@ class Node {
   }
 
   displayNode() {
-    let weightNorm = map(this.weight, 1, 15, 0, 1);
+    let max_weight = 15; // for color mapping
+    if (isEncoded) {
+      max_weight = 40;
+    }
+    let weightNorm = map(this.weight, 1, max_weight, 0, 1);
     let startColor = color(200, 220, 240),
       midColor = color(255, 180, 50),
       endColor = color(220, 50, 50);
@@ -83,7 +134,7 @@ class Node {
         ? lerpColor(startColor, midColor, weightNorm * 2)
         : lerpColor(midColor, endColor, (weightNorm - 0.5) * 2);
 
-    let dR = nodeRadiusBase + this.weight * 2.5;
+    let dR = nodeRadiusBase + weightNorm * 40;
 
     if (this.parent == null) {
       stroke(20);
@@ -221,6 +272,198 @@ function renderTree() {
   for (let n of nodes) n.display();
 
   pop();
+
+  // Draw weight distributions for selected strategies across all nodes.
+  drawWeightDistributions();
+}
+
+// Draw simple histograms of ID weights for a few strategies at the bottom
+// of the canvas. Uses linear bins (20) between min and max weight per
+// strategy and draws small labeled histograms side-by-side.
+
+let lastN = 0;
+
+/**
+ * Renders the weight distribution visualization for node strategies.
+ * Refactored for modularity and readability.
+ */
+function drawWeightDistributions() {
+  if (!nodes?.length) return;
+
+  // 1. Setup Layout Constants
+  const margin = 12;
+  const totalH = 100; 
+  const yStart = height - (totalH + margin);
+  
+  // 2. Define the "Safe Zone" (The White Plotting Box)
+  const graphBox = {
+    x: margin + 6,
+    y: yStart + 24, // Leaves 24px at top for legend
+    w: width - (margin * 2) - 12,
+    h: totalH - 36,  // Leaves room at top and bottom
+    get right() { return this.x + this.w; },
+    get bottom() { return this.y + this.h; }
+  };
+
+  const STRATEGIES = [
+    { name: 'Dewey',     color: color(30, 120, 200),  instance: new DeweyStrategy() },
+    { name: 'BinaryExp',  color: color(200, 80, 30),  instance: new BinaryExpStrategy() },
+    { name: 'Token',      color: color(80, 180, 90),  instance: new TokenStrategy() }
+  ];
+
+  updateWeightHistory(STRATEGIES);
+  const globalMax = Math.max(1, ...STRATEGIES.map(s => maxHistory[s.name] || 0));
+
+  push();
+  
+  // --- A. BACKGROUND ---
+  noStroke();
+  fill(240, 240, 240, 200);
+  rect(0, yStart - 6, width, totalH + 12);
+
+  // --- B. THE WHITE PLOT BOX ---
+  fill(250);
+  stroke(220);
+  rect(graphBox.x, graphBox.y, graphBox.w, graphBox.h);
+
+  // --- C. GRID & LINES ---
+  drawGridLines(graphBox, globalMax);
+  drawHistoryLines(STRATEGIES, graphBox, globalMax);
+
+  // --- D. LEGEND (Top Left of container) ---
+  drawLegend(STRATEGIES, margin + 10, yStart + 8);
+
+  // --- E. NODE COUNT (Top Right of container) ---
+  fill(40);
+  noStroke();
+  textSize(12);
+  textAlign(RIGHT, CENTER);
+  text(`nodes: ${nodes.length}`, width - margin - 10, yStart + 8);
+
+  pop();
+}
+
+/**
+ * Legend now takes specific x, y coordinates
+ */
+function drawLegend(strategies, x, y) {
+  const spacing = 100;
+  strategies.forEach((strat, i) => {
+    const lx = x + (i * spacing);
+    
+    // Icon
+    fill(strat.color);
+    noStroke();
+    rect(lx, y - 5, 10, 10);
+    
+    // Text
+    fill(40);
+    textAlign(LEFT, CENTER);
+    textSize(11);
+    let strat_name = strat.name;
+    if (strat_name === 'BinaryExp') {
+      strat_name = 'Binary';
+    }
+    text(strat_name, lx + 14, y);
+  });
+}
+/**
+ * Grid lines now use the exact bounds of graphBox
+ */
+/**
+ * Draws dynamic grid lines using "Pretty Numbers" logic.
+ * Scaled strictly to the graphBox bounds.
+ */
+function drawGridLines(box, globalMax) {
+  // 1. Calculate a "pretty" step size (multiples of 1, 2, 5, or 10)
+  const targetDivisions = 4;
+  const rawStep = globalMax / targetDivisions;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep || 1)));
+  const normalizedStep = rawStep / magnitude;
+
+  let cleanStep;
+  if (normalizedStep < 1.5) cleanStep = 1;
+  else if (normalizedStep < 3) cleanStep = 2;
+  else if (normalizedStep < 7) cleanStep = 5;
+  else cleanStep = 10;
+
+  const step = cleanStep * magnitude;
+
+  // 2. Render lines
+  stroke(220);
+  strokeWeight(1);
+  
+  // We loop by the 'step' value to ensure labels land on clean integers
+  for (let val = 0; val <= globalMax; val += step) {
+    // Map the value to the box coordinates
+    const py = box.bottom - (val / globalMax) * box.h;
+    
+    // Safety: don't draw if the math pushes it slightly outside the box
+    if (py < box.y - 1 || py > box.bottom + 1) continue;
+
+    line(box.x, py, box.right, py);
+    
+    push();
+    noStroke();
+    fill(120);
+    textSize(9);
+    textAlign(LEFT, BOTTOM);
+    text(Math.round(val), box.x + 4, py - 2);
+    pop();
+    
+    stroke(220); // Reset stroke for next line
+  }
+}
+
+/**
+ * History lines now use the exact same box bounds
+ */
+function drawHistoryLines(strategies, box, globalMax) {
+  strategies.forEach(strat => {
+    const history = weightHistory[strat.name];
+    if (!history || history.length < 2) return;
+
+    stroke(strat.color);
+    strokeWeight(2);
+    noFill();
+    
+    beginShape();
+    history.forEach((val, i) => {
+      // X maps to box width, Y maps to box height
+      const px = box.x + (i / (history.length - 1)) * box.w;
+      const py = box.bottom - (val / globalMax) * box.h;
+      
+      // Safety: Constrain py so it never leaves the box
+      const constrainedY = constrain(py, box.y, box.bottom);
+      vertex(px, constrainedY);
+    });
+    endShape();
+  });
+}
+
+/**
+ * Updates the historical weight data for each strategy
+ */
+function updateWeightHistory(strategies) {
+  for (let i = lastN; i < nodes.length; i++) {
+    const node = nodes[i];
+    
+    strategies.forEach(strat => {
+      const weight = strat.instance.getWeight(node.ids[strat.name]);
+      maxHistory[strat.name] = max(maxHistory[strat.name] || 0, weight);
+      weightHistory[strat.name].push(maxHistory[strat.name]);
+    });
+  }
+  lastN = nodes.length;
+}
+
+function drawBackground(p, ui) {
+  noStroke();
+  fill(240, 240, 240, 200);
+  rect(0, ui.y0 - ui.padding, width, ui.totalHeight + (ui.padding * 2));
+  
+  fill(250);
+  rect(p.x + ui.padding, p.y + ui.padding, p.innerW, p.h - (ui.padding * 2));
 }
 
 // --- Spatial-hash helpers (module/global scope) ---
@@ -413,6 +656,20 @@ function resetTree() {
   center_display.x = width / 2;
   center_display.y = height / 2;
   zoom_display = 0.4;
+
+  // Reset cumulative totals so plots start fresh on tree reset.
+  maxHistory = {
+    Dewey: 0,
+    BinaryExp: 0,
+    Token: 0
+  };
+  // Reset sampled history as well
+  weightHistory = {
+    Dewey: [],
+    BinaryExp: [],
+    Token: []
+  };
+  lastN = 0;
 
   if (isLowRes) {
     createLoop({ duration: 1200.0 / 30.0, gif: true })

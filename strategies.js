@@ -16,8 +16,22 @@ class TreeStrategy {
   getName() { return this.constructor.name; }
 }
 
+// Helper to resolve the appropriate parent id for a given strategy.
+// `parent` may be a Node (with .ids) or a raw id value. Prefer stored
+// per-strategy ids on the Node when available, otherwise fall back to
+// `parent.id` or the parent value itself.
+function resolveParentId(parent, strategyName) {
+  if (parent && parent.ids && parent.ids[strategyName] !== undefined) return parent.ids[strategyName];
+  if (parent && parent.id !== undefined) return parent.id;
+  return parent;
+}
+
 class DeweyStrategy extends TreeStrategy {
-  generateID(parent, index) { return [...parent.id, index]; }
+  generateID(parent, index) {
+    const pid = resolveParentId(parent, 'Dewey');
+    // Ensure pid is an array
+    return [...pid, index];
+  }
   toString(id) { return id.join('.'); }
   getWeight(id) {
     if (isEncoded) {
@@ -32,7 +46,8 @@ class DeweyStrategy extends TreeStrategy {
 
 class BinaryExpStrategy extends TreeStrategy {
   generateID(parent, index) {
-    let n = BigInt(parent.id);
+    const pid = resolveParentId(parent, 'BinaryExp');
+    let n = BigInt(pid);
     return (2n ** BigInt(index)) * (2n * n + 1n);
   }
   getWeight(id) {
@@ -52,10 +67,11 @@ class BitFlipStrategy extends TreeStrategy {
     return flips;
   }
   generateID(parent, index) {
-    if (parent.id === "0") return "1".repeat(index + 1);
-    let flips = this.countFlips(parent.id);
+    const pid = resolveParentId(parent, 'BitFlip');
+    if (pid === "0") return "1".repeat(index + 1);
+    let flips = this.countFlips(pid);
     let bit = (flips % 2 === 0) ? "0" : "1";
-    return parent.id + bit.repeat(index + 1);
+    return pid + bit.repeat(index + 1);
   }
   getWeight(id) {
     if (isEncoded) {
@@ -70,7 +86,8 @@ class BitFlipStrategy extends TreeStrategy {
 
 class TokenStrategy extends TreeStrategy {
   generateID(parent, index) {
-    let newId = parent.id.map(tuple => ({ ...tuple }));
+    const pid = resolveParentId(parent, 'Token');
+    let newId = pid.map(tuple => ({ ...tuple }));
     if (index === 0) newId[newId.length - 1].h++;
     else newId.push({ t: index, h: 0 });
     return newId;

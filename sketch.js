@@ -18,17 +18,18 @@ let nodeGap = 35;
 let addPerFrame = 1;
 let isPaused = false;
 let isLowRes = false;
-let isEncoded = false;
+let isEncoded = true;
 
 const k = 0.12;
 const damping = 2 * Math.sqrt(k);
 
 
 function setup() {
+  // createCanvas(1200, 800);
   createCanvas(600, 400);
-            frameRate(30);
+  frameRate(30);
 
-            // Initialize strategies as a list of constructors so we can iterate
+  // Initialize strategies as a list of constructors so we can iterate
   // and instantiate a fresh strategy when the user cycles.
   strategyConstructors = [DeweyStrategy, BinaryExpStrategy, BitFlipStrategy, TokenStrategy];
   strategyIndex = 0;
@@ -50,7 +51,7 @@ function setup() {
     strategySelect.style('z-index', '1000');
     strategySelect.style('background', 'rgba(255,255,255,0.9)');
   }
-  
+
   // Initialize growth models
   growthModes = [
     new RootGrowth(),
@@ -62,7 +63,7 @@ function setup() {
     new FitnessGrowth(),
     new ExponentialFitnessGrowth()
   ];
-  growthModeIndex = 0;
+  growthModeIndex = 4;
   growthModel = growthModes[growthModeIndex];
   // Create a dropdown to select growth model (uses existing instances)
   if (typeof createSelect === 'function') {
@@ -80,7 +81,7 @@ function setup() {
     growthSelect.style('z-index', '1000');
     growthSelect.style('background', 'rgba(255,255,255,0.9)');
   }
-  
+
   resetTree();
 }
 
@@ -88,7 +89,7 @@ function addNewNode() {
   let parent = growthModel.getParent();
   let siblingCount = nodes.filter(n => n.parent === parent).length;
   let id = strategy.generateID(parent, siblingCount);
-  
+
   // use tidy position of parent for initial placement
   let newNode = new Node(id, parent, siblingCount);
   nodes.push(newNode);
@@ -97,11 +98,15 @@ function addNewNode() {
 function draw() {
   background(255);
 
-    if (!isPaused) {
-      if (frameCount % addPerFrame === 0) {
-      addNewNode();
+  if (!isPaused) {
+    if (frameCount % addPerFrame === 0) {
+      for (let i = 0; i < 4; i++) {
+        addNewNode();
+      }
     }
   }
+
+
 
   renderTree();
   // displayUI();
