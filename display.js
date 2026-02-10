@@ -672,6 +672,6 @@ function resetTree() {
   lastN = 0;
 
   if (isLowRes) {
-    createLoop({ duration: 1200.0 / 30.0, gif: true })
+    createLoop({ duration: 600.0 / 30.0, gif: true })
   }
 }
