@@ -22,27 +22,39 @@ Where:
 Defaults:
   - 1000 runs
   - 1,000,000 nodes per run
-  - store every 100 samples => tree_sim --sample 100
-  - encoded mode ON (pass --encoded)
+  - geometric sampling at 2^(1/16): tree_sim --log2_steps 16
+  - encoded mode OFF unless --encoded is passed
 
 Example:
-  python3 batch_runs.py --exe ./tree_sim --outdir ./data
+  python3 batch_runs.py --exe ./tree_sim --outdir ./data --encoded
 """
 
 import argparse
 import csv
 import os
 import subprocess
-import sys
 from typing import Iterable, Tuple
 
 
-def run_tree_sim(exe: str, n: int, growth: str, sample: int, seed: int, encoded: bool, lam: float) -> Iterable[Tuple[int, int, int, int]]:
+def run_tree_sim(
+    exe: str,
+    n: int,
+    growth: str,
+    seed: int,
+    encoded: bool,
+    lam: float,
+    log2_steps: int,
+) -> Iterable[Tuple[int, int, int, int]]:
     """
     Yields tuples: (nodes, max_dewey, max_bitflip, max_token)
     Reads from tree_sim stdout (CSV).
     """
-    cmd = [exe, "--n", str(n), "--growth", growth, "--sample", str(sample), "--seed", str(seed)]
+    cmd = [
+        exe, "--n", str(n),
+        "--growth", growth,
+        "--log2_steps", str(log2_steps),
+        "--seed", str(seed),
+    ]
     if encoded:
         cmd.append("--encoded")
     if growth == "expfitness":
@@ -53,8 +65,6 @@ def run_tree_sim(exe: str, n: int, growth: str, sample: int, seed: int, encoded:
     assert p.stdout is not None
     assert p.stderr is not None
 
-    # Parse CSV lines. Format from tree_sim:
-    # iter,max_dewey,max_bitflip,max_token
     header = p.stdout.readline()
     if not header:
         err = p.stderr.read()
@@ -62,7 +72,6 @@ def run_tree_sim(exe: str, n: int, growth: str, sample: int, seed: int, encoded:
 
     header = header.strip()
     if header != "iter,max_dewey,max_bitflip,max_token":
-        # Consume stderr for context
         err = p.stderr.read()
         raise RuntimeError(f"Unexpected header from tree_sim: {header}\nstderr:\n{err}")
 
@@ -85,7 +94,17 @@ def run_tree_sim(exe: str, n: int, growth: str, sample: int, seed: int, encoded:
         raise RuntimeError(f"tree_sim exited with code {rc}. stderr:\n{err}")
 
 
-def write_growth_file(exe: str, outpath: str, growth: str, runs: int, n: int, sample: int, seed0: int, encoded: bool, lam: float) -> None:
+def write_growth_file(
+    exe: str,
+    outpath: str,
+    growth: str,
+    runs: int,
+    n: int,
+    seed0: int,
+    encoded: bool,
+    lam: float,
+    log2_steps: int,
+) -> None:
     os.makedirs(os.path.dirname(outpath) or ".", exist_ok=True)
 
     with open(outpath, "w", newline="") as f:
@@ -94,12 +113,19 @@ def write_growth_file(exe: str, outpath: str, growth: str, runs: int, n: int, sa
 
         for r in range(runs):
             seed = seed0 + r
-            for nodes, md, mb, mt in run_tree_sim(exe, n=n, growth=growth, sample=sample, seed=seed, encoded=encoded, lam=lam):
+            for nodes, md, mb, mt in run_tree_sim(
+                exe=exe,
+                n=n,
+                growth=growth,
+                seed=seed,
+                encoded=encoded,
+                lam=lam,
+                log2_steps=log2_steps,
+            ):
                 w.writerow([r, "Dewey", nodes, md])
                 w.writerow([r, "BitFlip", nodes, mb])
                 w.writerow([r, "Token", nodes, mt])
 
-            # Ensure progress is durable for long runs
             if (r + 1) % 10 == 0:
                 f.flush()
                 os.fsync(f.fileno())
@@ -111,10 +137,10 @@ def main() -> int:
     ap.add_argument("--outdir", default=".", help="Directory to write output CSVs")
     ap.add_argument("--runs", type=int, default=1000, help="Number of runs (default 1000)")
     ap.add_argument("--nodes", type=int, default=1_000_000, help="Nodes per run (default 1,000,000)")
-    ap.add_argument("--sample", type=int, default=100, help="tree_sim --sample value (default 100)")
     ap.add_argument("--seed0", type=int, default=1, help="First seed (default 1); run r uses seed0+r")
     ap.add_argument("--encoded", action="store_true", help="Pass --encoded to tree_sim")
     ap.add_argument("--lambda_", type=float, default=1.0, help="Lambda for expfitness (default 1.0)")
+    ap.add_argument("--log2_steps", type=int, default=16, help="tree_sim --log2_steps value (default 16)")
     args = ap.parse_args()
 
     exe = args.exe
@@ -124,7 +150,6 @@ def main() -> int:
     outdir = args.outdir
     os.makedirs(outdir, exist_ok=True)
 
-    # Growth models you requested
     growths = [
         ("random", "out_random.csv"),
         ("preferential", "out_preferential.csv"),
@@ -139,10 +164,10 @@ def main() -> int:
             growth=growth,
             runs=args.runs,
             n=args.nodes,
-            sample=args.sample,
             seed0=args.seed0,
             encoded=args.encoded,
             lam=args.lambda_,
+            log2_steps=args.log2_steps,
         )
 
     return 0

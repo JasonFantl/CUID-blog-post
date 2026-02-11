@@ -16,12 +16,13 @@
 //   iter,max_dewey,max_bitflip,max_token
 //
 // Flags:
-//   --n N            number of nodes including root
-//   --growth NAME    random|preferential|expfitness
-//   --sample K       print every K nodes (default 1000; K=1 prints each step)
-//   --encoded        use Elias omega lengths for Dewey/Token; BitFlip uses omega-from-bitlength (approx)
-//   --lambda L       expfitness rate lambda (default 1.0)
-//   --seed U64       seed (default 1)
+//   --n N              number of nodes including root
+//   --growth NAME      random|preferential|expfitness
+//   --sample K         print every K nodes (default 1000; ignored if --log2_steps>0)
+//   --log2_steps M     geometric sampling at 2^(1/M): M=1 => powers of 2, M=10 => 10 pts per octave
+//   --encoded          use Elias omega lengths for Dewey/Token; BitFlip uses omega-from-bitlength (approx)
+//   --lambda L         expfitness rate lambda (default 1.0)
+//   --seed U64         seed (default 1)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,7 +120,6 @@ static inline double fenwick_sum_all(const fenwick_t* f, size_t count) {
 }
 
 static size_t fenwick_lower_bound(const fenwick_t* f, size_t count, double target) {
-  // smallest idx with prefix >= target; target in (0,total]
   size_t idx = 0;
   size_t bitmask = 1;
   while (bitmask << 1 <= f->n) bitmask <<= 1;
@@ -139,20 +139,20 @@ static size_t fenwick_lower_bound(const fenwick_t* f, size_t count, double targe
 
 // ---------------- Strategy states (minimal) ----------------
 typedef struct {
-  uint32_t parts_len;   // number of components
-  uint64_t sum_parts;   // sum of component code lengths (encoded) OR sum of bitlengths (unencoded)
+  uint32_t parts_len;
+  uint64_t sum_parts;
 } dewey_state_t;
 
 typedef struct {
-  uint32_t strlen_id;   // bitstring length
-  uint8_t last_bit;     // last bit (0/1)
-  uint8_t flips_par;    // parity of #flips in string
+  uint32_t strlen_id;
+  uint8_t last_bit;
+  uint8_t flips_par;
 } bitflip_state_t;
 
 typedef struct {
-  uint32_t tok_len;     // number of tokens
-  uint32_t last_h;      // last token's h
-  uint64_t sum_tokens;  // sum over tokens: (encoded omega(t+1)+omega(h+1)) OR (bitlen(t)+bitlen(h))
+  uint32_t tok_len;
+  uint32_t last_h;
+  uint64_t sum_tokens;
 } token_state_t;
 
 static inline uint64_t dewey_weight(const dewey_state_t* s, int encoded) {
@@ -161,7 +161,7 @@ static inline uint64_t dewey_weight(const dewey_state_t* s, int encoded) {
 }
 
 static inline uint64_t bitflip_weight(const bitflip_state_t* s, int encoded) {
-  return encoded ? (uint64_t)elias_omega_len_from_bitlen(s->strlen_id) // approx: treat as integer bitlength
+  return encoded ? (uint64_t)elias_omega_len_from_bitlen(s->strlen_id)
                  : (uint64_t)s->strlen_id;
 }
 
@@ -180,7 +180,6 @@ static inline dewey_state_t dewey_child(const dewey_state_t* p, uint32_t child_i
 
 static inline bitflip_state_t bitflip_child(const bitflip_state_t* p, uint32_t child_index) {
   bitflip_state_t c;
-  // Root special case: "0" -> "111...1" (index+1)
   if (p->strlen_id == 1 && p->last_bit == 0 && p->flips_par == 0) {
     c.strlen_id = child_index + 1;
     c.last_bit = 1;
@@ -217,7 +216,7 @@ static inline token_state_t token_child(const token_state_t* p, uint32_t child_i
     } else {
       c.sum_tokens = p->sum_tokens
         + elias_omega_len_u64((uint64_t)child_index + 1)
-        + elias_omega_len_u64(1); // h=0 => h+1=1
+        + elias_omega_len_u64(1);
     }
   }
   return c;
@@ -237,22 +236,21 @@ static growth_t parse_growth(const char* s) {
 // ---------------- Simulation ----------------
 typedef struct {
   size_t n_target;
-  size_t sample;
+  size_t sample;         // linear sample stride (ignored if log2_steps>0)
+  uint32_t log2_steps;   // 0 => disabled, else geometric sampling at 2^(1/log2_steps)
   int encoded;
   growth_t growth;
   double lambda;
   rng64_t rng;
 
-  // Per node
   uint32_t* child_count;
-  double* fitness; // NAN until assigned (only used in expfitness)
+  double* fitness;
   dewey_state_t* dewey;
   bitflip_state_t* bitflip;
   token_state_t* token;
 
-  // Weighted selection
-  fenwick_t fw_pref; // degree weights for preferential
-  fenwick_t fw_fit;  // fitness weights for expfitness
+  fenwick_t fw_pref;
+  fenwick_t fw_fit;
 } sim_t;
 
 static inline void maybe_set_fitness(sim_t* S, size_t idx) {
@@ -268,7 +266,7 @@ static size_t choose_parent(sim_t* S, size_t count) {
     double r = rng_uniform(&S->rng, 0.0, total);
     if (r <= 0.0) r = 1e-12;
     return fenwick_lower_bound(&S->fw_pref, count, r);
-  } else { // G_EXPFITNESS
+  } else {
     double total = fenwick_sum_all(&S->fw_fit, count);
     double r = rng_uniform(&S->rng, 0.0, total);
     if (r <= 0.0) r = 1e-12;
@@ -289,33 +287,44 @@ static void sim_init(sim_t* S) {
   S->fw_pref = fenwick_make(N);
   S->fw_fit  = fenwick_make(N);
 
-  // Root (index 0):
-  // Dewey root [0]
   S->dewey[0].parts_len = 1;
   S->dewey[0].sum_parts = S->encoded ? elias_omega_len_u64(1) : bitlen_u32(0);
 
-  // BitFlip root "0"
   S->bitflip[0].strlen_id = 1;
   S->bitflip[0].last_bit = 0;
   S->bitflip[0].flips_par = 0;
 
-  // Token root [(0,0)]
   S->token[0].tok_len = 1;
   S->token[0].last_h = 0;
   S->token[0].sum_tokens = S->encoded ? (uint64_t)(elias_omega_len_u64(1) + elias_omega_len_u64(1))
                                       : (uint64_t)(bitlen_u32(0) + bitlen_u32(0));
 
-  // Preferential: degree = children+1 = 1
   fenwick_add(&S->fw_pref, 0, 1.0);
 
-  // ExpFitness: assign root fitness and add
   maybe_set_fitness(S, 0);
   fenwick_add(&S->fw_fit, 0, S->fitness[0]);
 }
 
+static inline size_t next_geometric_sample(size_t current, double ratio) {
+  // next = ceil(current * ratio), but ensure strictly increases
+  double x = (double)current * ratio;
+  size_t next = (size_t)ceil(x - 1e-12);
+  if (next <= current) next = current + 1;
+  return next;
+}
+
 static void sim_run(sim_t* S) {
   const size_t N = S->n_target;
-  const size_t sample = (S->sample == 0 ? 1000 : S->sample);
+
+  // Sampling mode
+  size_t linear_sample = (S->sample == 0 ? 1000 : S->sample);
+  double ratio = 0.0;
+  size_t next_emit = 0;
+
+  if (S->log2_steps > 0) {
+    ratio = pow(2.0, 1.0 / (double)S->log2_steps);
+    next_emit = 1; // we will emit at 1, then advance
+  }
 
   uint64_t maxD = dewey_weight(&S->dewey[0], S->encoded);
   uint64_t maxB = bitflip_weight(&S->bitflip[0], S->encoded);
@@ -324,26 +333,26 @@ static void sim_run(sim_t* S) {
   printf("iter,max_dewey,max_bitflip,max_token\n");
   printf("%zu,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n", (size_t)1, maxD, maxB, maxT);
 
+  if (S->log2_steps > 0) {
+    next_emit = next_geometric_sample(next_emit, ratio);
+  }
+
   for (size_t i = 1; i < N; i++) {
-    size_t count = i;                 // existing nodes
+    size_t count = i;
     size_t p = choose_parent(S, count);
     uint32_t child_idx = S->child_count[p]++;
-    // Update preferential weight for parent: degree increases by 1
+
     fenwick_add(&S->fw_pref, p, 1.0);
-    // New node has degree 1
     fenwick_add(&S->fw_pref, i, 1.0);
 
-    // Fitness: ensure parent and assign new node if expfitness (still safe even if not used)
     maybe_set_fitness(S, p);
     maybe_set_fitness(S, i);
     fenwick_add(&S->fw_fit, i, S->fitness[i]);
 
-    // Strategy states for node i
     S->dewey[i]   = dewey_child(&S->dewey[p], child_idx, S->encoded);
     S->bitflip[i] = bitflip_child(&S->bitflip[p], child_idx);
     S->token[i]   = token_child(&S->token[p], child_idx, S->encoded);
 
-    // Update maxima
     uint64_t wd = dewey_weight(&S->dewey[i], S->encoded);
     uint64_t wb = bitflip_weight(&S->bitflip[i], S->encoded);
     uint64_t wt = token_weight(&S->token[i], S->encoded);
@@ -351,9 +360,17 @@ static void sim_run(sim_t* S) {
     if (wb > maxB) maxB = wb;
     if (wt > maxT) maxT = wt;
 
-    if ((i + 1) % sample == 0 || i + 1 == N) {
-      printf("%zu,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
-             (size_t)(i + 1), maxD, maxB, maxT);
+    size_t iter = i + 1;
+
+    if (S->log2_steps > 0) {
+      if (iter >= next_emit || iter == N) {
+        printf("%zu,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n", iter, maxD, maxB, maxT);
+        while (next_emit <= iter) next_emit = next_geometric_sample(next_emit, ratio);
+      }
+    } else {
+      if (iter % linear_sample == 0 || iter == N) {
+        printf("%zu,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n", iter, maxD, maxB, maxT);
+      }
     }
   }
 }
@@ -361,8 +378,9 @@ static void sim_run(sim_t* S) {
 // ---------------- CLI ----------------
 static void usage_and_exit(void) {
   fprintf(stderr,
-    "Usage: tree_sim --n N --growth NAME [--sample K] [--encoded] [--lambda L] [--seed U64]\n"
-    "  --growth: random|preferential|expfitness\n");
+    "Usage: tree_sim --n N --growth NAME [--sample K] [--log2_steps M] [--encoded] [--lambda L] [--seed U64]\n"
+    "  --growth: random|preferential|expfitness\n"
+    "  --log2_steps M: sample at 2^(1/M) (M=1 => powers of 2; M=10 => 10 points per octave)\n");
   exit(2);
 }
 
@@ -371,6 +389,7 @@ int main(int argc, char** argv) {
   memset(&S, 0, sizeof(S));
   S.n_target = 0;
   S.sample = 1000;
+  S.log2_steps = 0;
   S.encoded = 0;
   S.growth = G_RANDOM;
   S.lambda = 1.0;
@@ -384,6 +403,8 @@ int main(int argc, char** argv) {
       S.growth = parse_growth(argv[++i]);
     } else if (!strcmp(a, "--sample") && i + 1 < argc) {
       S.sample = (size_t)strtoull(argv[++i], NULL, 10);
+    } else if (!strcmp(a, "--log2_steps") && i + 1 < argc) {
+      S.log2_steps = (uint32_t)strtoul(argv[++i], NULL, 10);
     } else if (!strcmp(a, "--encoded")) {
       S.encoded = 1;
     } else if (!strcmp(a, "--lambda") && i + 1 < argc) {
@@ -405,4 +426,3 @@ int main(int argc, char** argv) {
   sim_run(&S);
   return 0;
 }
-
