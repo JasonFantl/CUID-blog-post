@@ -167,7 +167,7 @@ def main():
     fig, ax = plt.subplots(1, 1, figsize=(8.5, 6))
     
     # Add title
-    fig.suptitle("Max IDs across ID schemes - Preferential Growth", fontsize=14, y=0.98)
+    fig.suptitle("Max ID length", fontsize=14, y=0.98)
 
     # Plot preferential growth
     plot_growth_model(ax, data_preferential, alpha, lw, blend, "Preferential")

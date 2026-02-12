@@ -171,7 +171,7 @@ def main():
     fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(8.5, 12))
     
     # Add overall title
-    fig.suptitle("Max IDs across ID schemes and growth models", fontsize=14, y=0.995)
+    fig.suptitle("Max ID lengths across ID schemes and growth models", fontsize=14, y=0.995)
 
     # Plot each growth model
     plot_growth_model(ax1, data_random, alpha, lw, blend, "Random")
