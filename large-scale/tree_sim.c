@@ -23,6 +23,7 @@
 //   --encoded          use Elias omega lengths for Dewey/Token; BitFlip uses omega-from-bitlength (approx)
 //   --lambda L         expfitness rate lambda (default 1.0)
 //   --seed U64         seed (default 1)
+//   --lifetime L       node lifetime in iterations (0 = infinite, default)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -241,6 +242,7 @@ typedef struct {
   int encoded;
   growth_t growth;
   double lambda;
+  size_t lifetime;       // node lifetime in iterations (0 = infinite)
   rng64_t rng;
 
   uint32_t* child_count;
@@ -248,6 +250,8 @@ typedef struct {
   dewey_state_t* dewey;
   bitflip_state_t* bitflip;
   token_state_t* token;
+  size_t* birth_iter;    // iteration when node was created
+  uint8_t* alive;        // 1 if node is alive, 0 if removed
 
   fenwick_t fw_pref;
   fenwick_t fw_fit;
@@ -258,19 +262,53 @@ static inline void maybe_set_fitness(sim_t* S, size_t idx) {
   S->fitness[idx] = fmax(1e-12, exp_sample(&S->rng, S->lambda));
 }
 
-static size_t choose_parent(sim_t* S, size_t count) {
+static size_t choose_parent(sim_t* S, size_t count, size_t current_iter) {
   if (S->growth == G_RANDOM) {
-    return (size_t)(splitmix64_next(&S->rng) % count);
+    // Keep trying until we find an alive node
+    for (int attempt = 0; attempt < 1000; attempt++) {
+      size_t idx = (size_t)(splitmix64_next(&S->rng) % count);
+      if (S->alive[idx]) return idx;
+    }
+    // Fallback: linear search for alive node
+    for (size_t i = 0; i < count; i++) {
+      if (S->alive[i]) return i;
+    }
+    die("no alive nodes found");
   } else if (S->growth == G_PREFERENTIAL) {
     double total = fenwick_sum_all(&S->fw_pref, count);
+    if (total <= 0.0) die("no alive nodes with positive weight");
     double r = rng_uniform(&S->rng, 0.0, total);
     if (r <= 0.0) r = 1e-12;
-    return fenwick_lower_bound(&S->fw_pref, count, r);
+    size_t idx = fenwick_lower_bound(&S->fw_pref, count, r);
+    // Ensure we got an alive node
+    while (!S->alive[idx] && idx < count - 1) idx++;
+    if (!S->alive[idx]) die("failed to find alive node");
+    return idx;
   } else {
     double total = fenwick_sum_all(&S->fw_fit, count);
+    if (total <= 0.0) die("no alive nodes with positive weight");
     double r = rng_uniform(&S->rng, 0.0, total);
     if (r <= 0.0) r = 1e-12;
-    return fenwick_lower_bound(&S->fw_fit, count, r);
+    size_t idx = fenwick_lower_bound(&S->fw_fit, count, r);
+    // Ensure we got an alive node
+    while (!S->alive[idx] && idx < count - 1) idx++;
+    if (!S->alive[idx]) die("failed to find alive node");
+    return idx;
+  }
+  return 0;
+}
+
+static void remove_node(sim_t* S, size_t idx) {
+  if (!S->alive[idx]) return;
+  
+  S->alive[idx] = 0;
+  
+  // Remove from Fenwick trees by subtracting weights
+  double pref_weight = (double)(S->child_count[idx] + 1);
+  fenwick_add(&S->fw_pref, idx, -pref_weight);
+  
+  if (S->growth == G_EXPFITNESS && !isnan(S->fitness[idx])) {
+    fenwick_add(&S->fw_fit, idx, -S->fitness[idx]);
   }
 }
 
@@ -281,8 +319,15 @@ static void sim_init(sim_t* S) {
   S->dewey       = (dewey_state_t*)malloc(N * sizeof(dewey_state_t));
   S->bitflip     = (bitflip_state_t*)malloc(N * sizeof(bitflip_state_t));
   S->token       = (token_state_t*)malloc(N * sizeof(token_state_t));
-  if (!S->child_count || !S->fitness || !S->dewey || !S->bitflip || !S->token) die("alloc failed");
-  for (size_t i = 0; i < N; i++) S->fitness[i] = NAN;
+  S->birth_iter  = (size_t*)calloc(N, sizeof(size_t));
+  S->alive       = (uint8_t*)malloc(N * sizeof(uint8_t));
+  if (!S->child_count || !S->fitness || !S->dewey || !S->bitflip || !S->token || !S->birth_iter || !S->alive) 
+    die("alloc failed");
+  
+  for (size_t i = 0; i < N; i++) {
+    S->fitness[i] = NAN;
+    S->alive[i] = 1;
+  }
 
   S->fw_pref = fenwick_make(N);
   S->fw_fit  = fenwick_make(N);
@@ -298,6 +343,8 @@ static void sim_init(sim_t* S) {
   S->token[0].last_h = 0;
   S->token[0].sum_tokens = S->encoded ? (uint64_t)(elias_omega_len_u64(1) + elias_omega_len_u64(1))
                                       : (uint64_t)(bitlen_u32(0) + bitlen_u32(0));
+
+  S->birth_iter[0] = 0;
 
   fenwick_add(&S->fw_pref, 0, 1.0);
 
@@ -338,8 +385,19 @@ static void sim_run(sim_t* S) {
   }
 
   for (size_t i = 1; i < N; i++) {
+    size_t current_iter = i;
+    
+    // Remove nodes that have exceeded their lifetime
+    if (S->lifetime > 0) {
+      for (size_t j = 0; j < i; j++) {
+        if (S->alive[j] && (current_iter - S->birth_iter[j]) >= S->lifetime) {
+          remove_node(S, j);
+        }
+      }
+    }
+    
     size_t count = i;
-    size_t p = choose_parent(S, count);
+    size_t p = choose_parent(S, count, current_iter);
     uint32_t child_idx = S->child_count[p]++;
 
     fenwick_add(&S->fw_pref, p, 1.0);
@@ -352,6 +410,7 @@ static void sim_run(sim_t* S) {
     S->dewey[i]   = dewey_child(&S->dewey[p], child_idx, S->encoded);
     S->bitflip[i] = bitflip_child(&S->bitflip[p], child_idx);
     S->token[i]   = token_child(&S->token[p], child_idx, S->encoded);
+    S->birth_iter[i] = current_iter;
 
     uint64_t wd = dewey_weight(&S->dewey[i], S->encoded);
     uint64_t wb = bitflip_weight(&S->bitflip[i], S->encoded);
@@ -378,9 +437,10 @@ static void sim_run(sim_t* S) {
 // ---------------- CLI ----------------
 static void usage_and_exit(void) {
   fprintf(stderr,
-    "Usage: tree_sim --n N --growth NAME [--sample K] [--log2_steps M] [--encoded] [--lambda L] [--seed U64]\n"
+    "Usage: tree_sim --n N --growth NAME [--sample K] [--log2_steps M] [--encoded] [--lambda L] [--seed U64] [--lifetime L]\n"
     "  --growth: random|preferential|expfitness\n"
-    "  --log2_steps M: sample at 2^(1/M) (M=1 => powers of 2; M=10 => 10 points per octave)\n");
+    "  --log2_steps M: sample at 2^(1/M) (M=1 => powers of 2; M=10 => 10 points per octave)\n"
+    "  --lifetime L: node lifetime in iterations (0 = infinite, default)\n");
   exit(2);
 }
 
@@ -393,6 +453,7 @@ int main(int argc, char** argv) {
   S.encoded = 0;
   S.growth = G_RANDOM;
   S.lambda = 1.0;
+  S.lifetime = 0;  // 0 = infinite lifetime
   S.rng.s = 1;
 
   for (int i = 1; i < argc; i++) {
@@ -413,6 +474,8 @@ int main(int argc, char** argv) {
     } else if (!strcmp(a, "--seed") && i + 1 < argc) {
       S.rng.s = (uint64_t)strtoull(argv[++i], NULL, 10);
       if (S.rng.s == 0) S.rng.s = 1;
+    } else if (!strcmp(a, "--lifetime") && i + 1 < argc) {
+      S.lifetime = (size_t)strtoull(argv[++i], NULL, 10);
     } else if (!strcmp(a, "--help")) {
       usage_and_exit();
     } else {
