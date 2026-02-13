@@ -1,5 +1,5 @@
 
-This is the repo for the blog post at [].
+This is the repo for the blog post at https://jasonfantl.com/posts/Universal-Unique-IDs/.
 
 The repo is a total mess, but everything you need to play with more simulations are here. Most of it is a p5js sketch, but there are some c files and python for simulations and plots.
 
